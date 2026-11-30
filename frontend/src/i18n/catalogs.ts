@@ -19,6 +19,7 @@ export const en: Catalog = {
   'nav.governance': 'Governance',
   'nav.ops': 'Ops',
   'nav.modelstudio': 'Model Studio',
+  'nav.trainstudio': 'Train Studio',
   'nav.evaluate': 'Evaluate',
   'nav.weighttools': 'Weight Tools',
   'nav.modelcard': 'Model Card',
@@ -49,6 +50,21 @@ export const en: Catalog = {
   'plugins.title': 'Plug-ins',
   'evidence.title': 'Evidence packs',
   'evidence.export': 'Export evidence pack',
+  'trainstudio.title': 'Train Studio',
+  'trainstudio.intro':
+    'Describe a goal in plain language; the agent plans and runs weight changes, evaluates each round, and keeps the best model.',
+  'trainstudio.goal': 'Goal',
+  'trainstudio.goalPlaceholder': 'e.g. raise eval accuracy on the demo suite to 0.9',
+  'trainstudio.baseModel': 'Base model (name@version)',
+  'trainstudio.target': 'Target score (0–1)',
+  'trainstudio.start': 'Start training',
+  'trainstudio.sessions': 'Previous sessions',
+  'trainstudio.conversation': 'Conversation',
+  'trainstudio.status': 'Status',
+  'trainstudio.best': 'Best model',
+  'trainstudio.steer': 'Steer the run',
+  'trainstudio.send': 'Send',
+  'trainstudio.rounds': 'Rounds',
 }
 
 // TODO native review: all sn entries should be checked by native speakers.
