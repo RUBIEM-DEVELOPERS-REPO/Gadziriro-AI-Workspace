@@ -19,10 +19,13 @@ from typing import Optional
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from nacl.signing import SigningKey
 
+from ..access.dataset_acl import DatasetAclStore
 from ..audit.base import AuditSink
 from ..audit.log import AuditLog
 from ..auth.store import SqlUserStore
+from ..compliance.dpia import DpiaService
 from ..core.config import Settings, load_settings
 from ..core.errors import AuthError, GadziriroError, NotFound, PolicyDenied
 from ..core.objectstore import LocalObjectStore, ObjectStore
@@ -31,6 +34,7 @@ from ..licence.key import LicenceError
 from ..mirror.store import ObjectStoreMirror
 from ..observability.metrics import MetricsRegistry
 from ..ops.backup import BackupService
+from ..plugins.kit import PluginRegistry
 from ..policy.exports import ExportPolicy
 from ..registry.store import ObjectStoreRegistry
 from ..runtime.factory import get_runtime_adapter
@@ -38,11 +42,30 @@ from ..scheduler.base import Quota, QuotaExceeded
 from ..scheduler.queue import Scheduler
 from ..sessions.manager import SessionManager
 from ..tracking.store import ObjectStoreTracker
+from ..updates.apply import UpdateManager
 from . import routes  # noqa: F401 - import registers every route module's router
 from .ratelimit import TokenBucketMiddleware
 from .registry import registered_routers
 
 VITE_DEV_ORIGIN = "http://localhost:5173"
+
+
+def _dev_signing_key(purpose: str) -> SigningKey:
+    """Ed25519 dev signing key for signed updates / plug-ins.
+
+    Production ships the customer's trusted publisher *verify* key and never holds
+    the signing key. For local testing, setting ``GADZIRIRO_DEV_SIGNING_SEED``
+    derives a stable keypair (so an operator can mint bundles the running server
+    accepts); unset, a throwaway key is generated per process.
+    """
+    import hashlib
+    import os
+
+    seed = os.environ.get("GADZIRIRO_DEV_SIGNING_SEED")
+    if seed:
+        material = hashlib.sha256(f"{seed}:{purpose}".encode("utf-8")).digest()
+        return SigningKey(material)
+    return SigningKey.generate()
 
 
 def _install_exception_handlers(app: FastAPI) -> None:
@@ -116,6 +139,22 @@ def create_app(
     # Phase 2: a single in-memory incident-response service shared across requests.
     incident_service = incident_service or IncidentService(audit=audit)
 
+    # Phase 3: singletons shared across requests. The update verify key is a
+    # throwaway dev key generated per process; production replaces
+    # ``app.state.update_manager`` with one holding the customer's real verify
+    # key. ``app.state.update_dev_signing_key`` lets dev/tests mint bundles this
+    # manager accepts.
+    dpia_service = DpiaService()
+    dataset_acl_store = DatasetAclStore()
+    dev_signing_key = _dev_signing_key("update")
+    update_manager = UpdateManager(
+        verify_key=dev_signing_key.verify_key, current_version="0.1.0", audit=audit
+    )
+    # Phase 4 plug-in kit. In production the verify key is the customer's trusted
+    # publisher key; the dev signing key below lets dev/tests mint signed bundles.
+    plugin_dev_key = _dev_signing_key("plugin")
+    plugin_registry = PluginRegistry(verify_key=plugin_dev_key.verify_key, audit=audit)
+
     app = FastAPI(title="Gadziriro AI Workspace", version="0.1.0")
     app.state.settings = settings
     app.state.audit = audit
@@ -130,6 +169,12 @@ def create_app(
     app.state.metrics = metrics
     app.state.export_policy = export_policy
     app.state.incident_service = incident_service
+    app.state.dpia_service = dpia_service
+    app.state.dataset_acl_store = dataset_acl_store
+    app.state.update_manager = update_manager
+    app.state.update_dev_signing_key = dev_signing_key  # dev only; see above
+    app.state.plugin_registry = plugin_registry
+    app.state.plugin_dev_signing_key = plugin_dev_key  # dev only; see above
 
     app.add_middleware(
         CORSMiddleware,
