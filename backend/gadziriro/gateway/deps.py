@@ -193,3 +193,13 @@ def get_dpia_service(request: Request) -> Any:
 def get_plugin_registry(request: Request) -> Any:
     """Return the Phase 4 plug-in registry wired onto ``app.state``."""
     return request.app.state.plugin_registry
+
+
+def get_orchestrator(request: Request) -> Any:
+    """Return the Train Studio orchestrator wired onto ``app.state``."""
+    return request.app.state.orchestrator
+
+
+def get_egress_policy(request: Request) -> Any:
+    """Return the egress policy wired onto ``app.state``."""
+    return request.app.state.egress_policy

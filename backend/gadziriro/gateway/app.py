@@ -34,7 +34,11 @@ from ..licence.key import LicenceError
 from ..mirror.store import ObjectStoreMirror
 from ..observability.metrics import MetricsRegistry
 from ..ops.backup import BackupService
+from ..orchestrator.brain.factory import get_brain
+from ..orchestrator.loop import Orchestrator
+from ..orchestrator.session import ObjectStoreSessionStore
 from ..plugins.kit import PluginRegistry
+from ..policy.egress import EgressPolicy
 from ..policy.exports import ExportPolicy
 from ..registry.store import ObjectStoreRegistry
 from ..runtime.factory import get_runtime_adapter
@@ -101,6 +105,7 @@ def create_app(
     metrics: Optional[MetricsRegistry] = None,
     export_policy: Optional[ExportPolicy] = None,
     incident_service: Optional[IncidentService] = None,
+    orchestrator: Optional[Orchestrator] = None,
 ) -> FastAPI:
     """Build the gateway application.
 
@@ -155,6 +160,27 @@ def create_app(
     plugin_dev_key = _dev_signing_key("plugin")
     plugin_registry = PluginRegistry(verify_key=plugin_dev_key.verify_key, audit=audit)
 
+    # Train Studio (chat-driven weight-training). The egress policy is the privacy
+    # spine for the frontier brain: default-deny, master switch = settings.allow_egress,
+    # api.anthropic.com allow-listed so an opted-in deployment can reach the frontier
+    # model and nothing else. The brain is chosen by settings.brain_kind (mock by
+    # default — offline). The orchestrator shares the Phase-1 registry/tracker/store.
+    egress_policy = EgressPolicy(
+        allow_rules=["api.anthropic.com"],
+        enabled_egress=settings.allow_egress,
+    )
+    if orchestrator is None:
+        brain = get_brain(settings, egress_policy, audit)
+        session_store = ObjectStoreSessionStore(object_store)
+        orchestrator = Orchestrator(
+            registry,
+            tracker,
+            audit,
+            brain,
+            session_store,
+            object_store=object_store,
+        )
+
     app = FastAPI(title="Gadziriro AI Workspace", version="0.1.0")
     app.state.settings = settings
     app.state.audit = audit
@@ -175,6 +201,8 @@ def create_app(
     app.state.update_dev_signing_key = dev_signing_key  # dev only; see above
     app.state.plugin_registry = plugin_registry
     app.state.plugin_dev_signing_key = plugin_dev_key  # dev only; see above
+    app.state.egress_policy = egress_policy
+    app.state.orchestrator = orchestrator
 
     app.add_middleware(
         CORSMiddleware,
