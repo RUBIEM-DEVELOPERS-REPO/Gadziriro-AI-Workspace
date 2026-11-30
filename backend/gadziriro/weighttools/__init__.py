@@ -5,6 +5,15 @@ versions, each producing a new registered version traceable to its source(s) via
 lineage.
 """
 
+from .edit import FactEdit, apply_edits
 from .ops import QuantMethod, inspect, merge, prune, quantize
 
-__all__ = ["QuantMethod", "merge", "quantize", "prune", "inspect"]
+__all__ = [
+    "QuantMethod",
+    "merge",
+    "quantize",
+    "prune",
+    "inspect",
+    "FactEdit",
+    "apply_edits",
+]

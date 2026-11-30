@@ -9,6 +9,7 @@ import Governance from './views/Governance.tsx'
 import Ops from './views/Ops.tsx'
 import Exports from './views/Exports.tsx'
 import ModelStudio from './views/ModelStudio.tsx'
+import TrainChat from './views/TrainChat.tsx'
 import Evaluate from './views/Evaluate.tsx'
 import WeightTools from './views/WeightTools.tsx'
 import ModelCard from './views/ModelCard.tsx'
@@ -24,6 +25,7 @@ type Tab =
   | 'workspace'
   | 'registry'
   | 'modelstudio'
+  | 'trainstudio'
   | 'evaluate'
   | 'weighttools'
   | 'modelcard'
@@ -100,6 +102,7 @@ export default function App() {
   const canGovern = isAdmin || isCompliance
   const canWeightTools = isAdmin || isDataScientist
   const canSafety = isAdmin || isDataScientist
+  const canTrain = isAdmin || isDataScientist
 
   // Tabs available to this principal, in display order. Role-gated tabs are
   // omitted entirely (not just disabled) when the role is absent.
@@ -107,6 +110,7 @@ export default function App() {
     { id: 'workspace', label: 'Workspace', visible: true },
     { id: 'registry', label: 'Registry', visible: true },
     { id: 'modelstudio', label: 'Model Studio', visible: true },
+    { id: 'trainstudio', label: 'Train Studio', visible: canTrain },
     { id: 'evaluate', label: 'Evaluate', visible: true },
     { id: 'weighttools', label: 'Weight Tools', visible: canWeightTools },
     { id: 'modelcard', label: 'Model Card', visible: true },
@@ -209,6 +213,8 @@ export default function App() {
           <Registry />
         ) : tab === 'modelstudio' ? (
           <ModelStudio />
+        ) : tab === 'trainstudio' && canTrain ? (
+          <TrainChat />
         ) : tab === 'evaluate' ? (
           <Evaluate />
         ) : tab === 'weighttools' && canWeightTools ? (

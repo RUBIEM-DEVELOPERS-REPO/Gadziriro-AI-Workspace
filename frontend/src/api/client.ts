@@ -320,6 +320,59 @@ async function requestText(path: string, init?: RequestInit): Promise<string> {
   return res.text()
 }
 
+// --- Train Studio (chat-driven weight training) ---------------------------
+export interface TrainStep {
+  tool: string
+  args: Record<string, unknown>
+  rationale: string
+}
+export interface TrainResult {
+  tool: string
+  ok: boolean
+  summary: string
+  model_ref: string
+  score: number | null
+}
+export interface TrainRound {
+  index: number
+  plan: { summary: string; steps: TrainStep[] }
+  results: TrainResult[]
+  score: number | null
+  best_ref: string
+  action: { kind: string; reason: string }
+  ts: string
+}
+export interface TrainMessage {
+  role: string
+  text: string
+  ts: string
+}
+export interface TrainSession {
+  id: string
+  goal: string
+  base_model: string
+  target_metric: string
+  target_value: number
+  autonomy: string
+  brain_kind: string
+  status: string
+  dataset_refs: string[]
+  messages: TrainMessage[]
+  rounds: TrainRound[]
+  best_ref: string
+  best_score: number | null
+  created_at: string
+  updated_at: string
+}
+export interface StartTrainIn {
+  goal: string
+  base_model: string
+  target_metric?: string
+  target_value?: number
+  autonomy?: string
+  dataset_refs?: string[]
+}
+
 export const api = {
   // Auth
   login(username: string, password: string): Promise<PrincipalOut> {
@@ -788,5 +841,30 @@ export const api = {
 
   listEvidence(): Promise<EvidenceManifest[]> {
     return request<EvidenceManifest[]>('/api/evidence')
+  },
+
+  // --- Train Studio (chat-driven weight training) --------------------------
+  startTrainSession(body: StartTrainIn): Promise<TrainSession> {
+    return request<TrainSession>('/api/orchestrator/sessions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+
+  sendTrainMessage(id: string, text: string): Promise<TrainSession> {
+    return request<TrainSession>(
+      `/api/orchestrator/sessions/${encodeURIComponent(id)}/message`,
+      { method: 'POST', body: JSON.stringify({ text }) },
+    )
+  },
+
+  getTrainSession(id: string): Promise<TrainSession> {
+    return request<TrainSession>(
+      `/api/orchestrator/sessions/${encodeURIComponent(id)}`,
+    )
+  },
+
+  listTrainSessions(): Promise<TrainSession[]> {
+    return request<TrainSession[]>('/api/orchestrator/sessions')
   },
 }
