@@ -44,6 +44,17 @@ class Settings:
     session_idle_timeout_s: int = field(
         default_factory=lambda: int(_env("SESSION_IDLE_TIMEOUT_S", "1800"))
     )
+    # Train Studio brain: "mock" (default, offline/testable), "local" (air-gapped
+    # localhost model) or "frontier" (egress-gated cloud LLM, requires ALLOW_EGRESS).
+    brain_kind: str = field(default_factory=lambda: _env("BRAIN_KIND", "mock"))
+    # Model name the brain requests (frontier: Claude model id; local: Ollama tag).
+    brain_model: str = field(
+        default_factory=lambda: _env("BRAIN_MODEL", "claude-opus-5-5")
+    )
+    # Local brain endpoint — localhost is NOT egress, so this stays air-gapped.
+    local_brain_url: str = field(
+        default_factory=lambda: _env("LOCAL_BRAIN_URL", "http://127.0.0.1:11434")
+    )
 
     @property
     def audit_dir(self) -> Path:
