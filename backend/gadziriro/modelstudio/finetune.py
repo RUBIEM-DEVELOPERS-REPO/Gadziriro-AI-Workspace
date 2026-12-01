@@ -22,13 +22,14 @@ off-target it simulates deterministically.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
-from ..core.canonical_json import canonical_bytes
-from ..core.crypto import sha256_hex
+from ..core.config import load_settings
 from ..registry.base import LineageRecord
 from ..registry.store import ObjectStoreRegistry
 from ..tracking.store import ObjectStoreTracker
+from .backends import WeightBackend, get_weight_backend
+from .backends import mock as _mock
 from .base import FineTuneMethod, TrainingResult, TrainingSpec
 
 #: The default method on a single 24-48 GB GPU (BRD O3 / NFR-07).
@@ -132,56 +133,19 @@ def spec_from_form(form: dict[str, Any]) -> TrainingSpec:
     )
 
 
-def _artifact_manifest(spec: TrainingSpec) -> dict[str, Any]:
-    """Return the canonical, reproducible manifest for a spec's artifact.
-
-    Deliberately excludes anything run-specific (``run_id``, timestamps) so the
-    manifest — and therefore the artifact bytes and registry checksum — is a pure
-    function of the spec (FR-09).
-    """
-    return {
-        "artifact_type": "gadziriro.finetune.v1",
-        "base_model": spec.base_model,
-        "method": spec.method.value,
-        "dataset_refs": list(spec.dataset_refs),
-        "hyperparams": spec.hyperparams,
-    }
-
-
-def _artifact_bytes(spec: TrainingSpec) -> bytes:
-    """Derive deterministic model-artifact bytes from ``spec`` (FR-09).
-
-    The "weights" are simulated: a canonical JSON manifest plus a fingerprint of
-    that manifest. Identical specs yield byte-identical artifacts (hence an
-    identical registry checksum); any change to the inputs changes the bytes.
-    """
-    manifest = _artifact_manifest(spec)
-    fingerprint = sha256_hex(canonical_bytes(manifest))
-    artifact = {**manifest, "weights_fingerprint": fingerprint}
-    return canonical_bytes(artifact)
-
-
-def _mock_metrics(spec: TrainingSpec) -> dict[str, Any]:
-    """Compute deterministic mock training metrics from ``spec`` (no GPU).
-
-    Derived from the artifact fingerprint so the same spec always reports the
-    same numbers — a stand-in for real loss/accuracy curves on target hardware.
-    """
-    fingerprint = sha256_hex(_artifact_bytes(spec))
-    # Map the first bytes of the digest into stable, plausible metric ranges.
-    train_loss = round(0.05 + (int(fingerprint[:4], 16) / 0xFFFF) * 0.95, 4)
-    eval_accuracy = round(0.70 + (int(fingerprint[4:8], 16) / 0xFFFF) * 0.29, 4)
-    return {
-        "train_loss": train_loss,
-        "eval_accuracy": eval_accuracy,
-        "steps": int(spec.hyperparams.get("epochs", 1)) * 100,
-    }
+# Backwards-compatible aliases: the deterministic builders now live in the mock
+# backend; these names are kept so existing imports/tests continue to resolve.
+_artifact_manifest = _mock.artifact_manifest
+_artifact_bytes = _mock.artifact_bytes
+_mock_metrics = _mock.mock_metrics
 
 
 def run_finetune(
     registry: ObjectStoreRegistry,
     tracker: ObjectStoreTracker,
     spec: TrainingSpec,
+    *,
+    backend: Optional[WeightBackend] = None,
 ) -> TrainingResult:
     """Run a (mock) fine-tune: track, register with lineage, return a result.
 
@@ -199,6 +163,9 @@ def run_finetune(
     On the Linux + NVIDIA target box this is where the real trainer would run;
     off-target the artifact and metrics are simulated deterministically.
     """
+    if backend is None:
+        backend = get_weight_backend(load_settings())
+
     run = tracker.start_run(
         params=dict(spec.hyperparams),
         dataset_refs=spec.dataset_refs,
@@ -206,7 +173,8 @@ def run_finetune(
         hardware=spec.hardware,
     )
 
-    data = _artifact_bytes(spec)
+    output = backend.finetune(spec)
+    data, metrics = output.data, output.metrics
     lineage = LineageRecord(
         dataset_refs=spec.dataset_refs,
         code_ref=spec.code_ref,
@@ -216,7 +184,6 @@ def run_finetune(
     )
     model = registry.add_model(spec.output_name, data, lineage=lineage)
 
-    metrics = _mock_metrics(spec)
     for key, value in metrics.items():
         tracker.log_metric(run.run_id, key, value)
     tracker.end_run(run.run_id)

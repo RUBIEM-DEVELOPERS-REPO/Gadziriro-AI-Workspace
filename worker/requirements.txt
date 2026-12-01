@@ -1,0 +1,12 @@
+# Gadziriro GPU worker — SEPARATE from the control plane (backend/) deps.
+# Install ONLY on an NVIDIA GPU node. The sealed CPU control plane never installs
+# or imports any of these.
+#
+#   pip install -r worker/requirements.txt
+#
+# unsloth pulls torch (CUDA build), bitsandbytes, trl, transformers, peft, xformers.
+unsloth
+trl>=0.9
+transformers>=4.44
+datasets>=2.20
+# torch is installed per-CUDA by unsloth's instructions; pin the CUDA wheel there.

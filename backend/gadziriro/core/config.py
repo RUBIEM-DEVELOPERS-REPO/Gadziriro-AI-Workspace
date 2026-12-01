@@ -55,6 +55,20 @@ class Settings:
     local_brain_url: str = field(
         default_factory=lambda: _env("LOCAL_BRAIN_URL", "http://127.0.0.1:11434")
     )
+    # Weight-op backend: "mock" (default, deterministic, CPU, testable anywhere) or
+    # "unsloth" (real LoRA/QLoRA + quantize/merge/export, dispatched to a GPU worker
+    # via the runtime adapter; never imported by this control plane).
+    training_backend: str = field(
+        default_factory=lambda: _env("TRAINING_BACKEND", "mock")
+    )
+    # GPU worker container image and the air-gapped local base-model cache the
+    # worker loads from (no HuggingFace egress). Used only when backend != mock.
+    gpu_worker_image: str = field(
+        default_factory=lambda: _env("GPU_WORKER_IMAGE", "gadziriro/worker:cu124")
+    )
+    gpu_model_cache: Path = field(
+        default_factory=lambda: Path(_env("GPU_MODEL_CACHE", "/models"))
+    )
 
     @property
     def audit_dir(self) -> Path:

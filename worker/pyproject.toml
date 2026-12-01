@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gadziriro-worker"
+version = "0.1.0"
+description = "Gadziriro GPU worker — real weight ops via unsloth (GPU node only)."
+requires-python = ">=3.10"
+# Heavy GPU deps are pinned in requirements.txt (installed per-CUDA), not here, so
+# this package stays installable for plumbing tests without pulling torch.
+
+[tool.setuptools]
+packages = ["gadziriro_worker"]
+
+[project.scripts]
+gadziriro-worker = "gadziriro_worker:main"

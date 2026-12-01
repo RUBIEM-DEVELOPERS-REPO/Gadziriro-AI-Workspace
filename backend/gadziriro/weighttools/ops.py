@@ -19,14 +19,15 @@ registry itself persists it.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from enum import Enum
 from typing import Any, Optional
 
+from ..core.config import load_settings
 from ..core.crypto import sha256_hex
 from ..core.errors import GadziriroError, NotFound
 from ..governance.labels import SensitivityLabel
+from ..modelstudio.backends import WeightBackend, get_weight_backend
 from ..registry.base import LineageRecord, ModelVersion
 from ..registry.store import ObjectStoreRegistry
 
@@ -37,15 +38,6 @@ class QuantMethod(str, Enum):
     GPTQ = "gptq"
     AWQ = "awq"
     GGUF = "gguf"
-
-
-# Fraction of the original artifact retained by each method (smaller = heavier
-# compression). Values are illustrative — this is a metadata-level simulation.
-_QUANT_RETENTION: dict[QuantMethod, float] = {
-    QuantMethod.GPTQ: 0.25,
-    QuantMethod.AWQ: 0.30,
-    QuantMethod.GGUF: 0.50,
-}
 
 
 # --------------------------------------------------------------------------- #
@@ -107,6 +99,7 @@ def merge(
     out_name: str,
     *,
     weights: Optional[list[float]] = None,
+    backend: Optional[WeightBackend] = None,
 ) -> ModelVersion:
     """Merge two or more model versions into a new registered version.
 
@@ -125,13 +118,13 @@ def merge(
     if weights is not None and len(weights) != len(refs):
         raise GadziriroError("weights length must match the number of refs")
 
+    if backend is None:
+        backend = get_weight_backend(load_settings())
+
     sources = [_resolve(registry, ref) for ref in refs]
     blobs = [_model_bytes(registry, model) for model in sources]
 
-    spec = json.dumps(
-        {"sources": list(refs), "weights": weights}, sort_keys=True
-    ).encode("utf-8")
-    merged = b"GADZMERGE1:" + spec + b":" + b"\x00".join(blobs)
+    merged = backend.merge(refs=list(refs), weights=weights, blobs=blobs)
 
     lineage = LineageRecord(
         dataset_refs=_union_dataset_refs(sources),
@@ -161,6 +154,8 @@ def quantize(
     ref: str,
     method: QuantMethod,
     out_name: str,
+    *,
+    backend: Optional[WeightBackend] = None,
 ) -> ModelVersion:
     """Quantize a model version into a new, smaller registered version.
 
@@ -172,12 +167,13 @@ def quantize(
 
     Raises :class:`NotFound` for an unknown ``ref``.
     """
+    if backend is None:
+        backend = get_weight_backend(load_settings())
+
     source = _resolve(registry, ref)
     blob = _model_bytes(registry, source)
 
-    retention = _QUANT_RETENTION[method]
-    keep = max(1, int(len(blob) * retention))
-    new_blob = f"GADZQUANT:{method.value}:".encode("utf-8") + blob[:keep]
+    new_blob = backend.quantize(method=method.value, source_ref=ref, blob=blob)
 
     original_bytes = len(blob)
     quantized_bytes = len(new_blob)

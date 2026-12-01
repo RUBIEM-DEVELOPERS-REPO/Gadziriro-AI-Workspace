@@ -17,11 +17,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from ..core.canonical_json import canonical_bytes
+from ..core.config import load_settings
 from ..core.errors import GadziriroError
 from ..core.objectstore import ObjectStore
 from ..registry.base import ModelVersion
 from ..registry.store import ObjectStoreRegistry
+from .backends import WeightBackend, get_weight_backend
 from .base import ExportFormat
 
 _EXPORTS = "exports"
@@ -72,30 +73,23 @@ def _export_key(model: ModelVersion, fmt: ExportFormat) -> str:
     return f"{_EXPORTS}/{model.name}/{model.version}.{fmt.value}"
 
 
-def _exported_blob(model: ModelVersion, fmt: ExportFormat) -> bytes:
-    """Build the (simulated) exported blob: a format header wrapping the payload.
+def _lineage_dict(model: ModelVersion) -> dict[str, Any]:
+    """Project a model's lineage into the plain dict the backend consumes."""
+    return {
+        "dataset_refs": list(model.lineage.dataset_refs),
+        "code_ref": model.lineage.code_ref,
+        "run_id": model.lineage.run_id,
+        "hardware": model.lineage.hardware,
+    }
 
-    The header names the target format and the exact source model/checksum so a
-    deployer can verify provenance; the payload is a canonical rendering of the
-    model's identity and lineage standing in for converted weights.
-    """
-    header = {
-        "gadziriro_export": "v1",
-        "format": fmt.value,
-        "model_ref": model.ref,
-        "source_checksum": model.checksum,
-    }
-    payload = {
-        "ref": model.ref,
-        "checksum": model.checksum,
-        "lineage": {
-            "dataset_refs": list(model.lineage.dataset_refs),
-            "code_ref": model.lineage.code_ref,
-            "run_id": model.lineage.run_id,
-            "hardware": model.lineage.hardware,
-        },
-    }
-    return canonical_bytes(header) + b"\n" + canonical_bytes(payload)
+
+def _exported_blob(model: ModelVersion, fmt: ExportFormat) -> bytes:
+    """Deterministic exported blob (compat shim over the mock backend)."""
+    from .backends import mock as _mock
+
+    return _mock.exported_blob(
+        model.ref, model.checksum, fmt.value, _lineage_dict(model)
+    )
 
 
 def _serving_manifest(
@@ -120,6 +114,8 @@ def export_model(
     model_ref: str,
     fmt: ExportFormat,
     out_store: ObjectStore,
+    *,
+    backend: Optional[WeightBackend] = None,
 ) -> ExportArtifact:
     """Export a registered model to ``fmt`` and build its serving hand-off (FR-15).
 
@@ -128,11 +124,22 @@ def export_model(
     ``exports/<name>/<version>.<fmt>``, and returns an :class:`ExportArtifact`
     carrying the object-store key and a vLLM/TGI serving manifest.
     """
+    if backend is None:
+        backend = get_weight_backend(load_settings())
+
     name, version = _parse_ref(model_ref)
     model = registry.get_model(name, version)  # raises NotFound for unknown models
 
+    blob = registry._store.get(f"models/{model.name}/{model.version}/blob")
+    exported = backend.export(
+        model_ref=model.ref,
+        checksum=model.checksum,
+        fmt=fmt.value,
+        lineage=_lineage_dict(model),
+        blob=blob,
+    )
     key = _export_key(model, fmt)
-    out_store.put(key, _exported_blob(model, fmt))
+    out_store.put(key, exported)
 
     manifest = _serving_manifest(model, fmt, key)
     return ExportArtifact(

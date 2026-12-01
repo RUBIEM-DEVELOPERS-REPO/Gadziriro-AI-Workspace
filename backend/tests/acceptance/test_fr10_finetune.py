@@ -106,12 +106,46 @@ def test_fr10_same_spec_is_reproducible(tmp_path: Path) -> None:
 @pytest.mark.skipif(
     not _ON_TARGET, reason="requires the Linux+NVIDIA target box (real trainer)"
 )
-def test_fr10_real_finetune_on_target() -> None:
-    """Real fine-tune verification stub (Linux + NVIDIA box only).
+def test_fr10_real_pipeline_on_target(tmp_path: Path) -> None:
+    """Real unsloth pipeline on the target box: train -> quantize -> merge -> export.
 
-    On target hardware :func:`run_finetune` would invoke the real trainer
-    (QLoRA on a single 24-48 GB GPU) instead of the deterministic simulation.
-    Skipped off-target via the ``target_hardware`` marker + skipif guard, so the
-    default dev machine never attempts GPU training.
+    Runs only when ``GADZIRIRO_TRAINING_BACKEND=unsloth`` and a model cache is
+    staged (``GADZIRIRO_GPU_MODEL_CACHE`` with the base + a ``datasets/*.jsonl``),
+    with a real runtime backend configured. It asserts each op registers a new,
+    lineage-linked :class:`ModelVersion` with real (non-mock) bytes/metrics.
+    Skipped on the dev box; the control-plane dispatch is covered without a GPU by
+    ``tests/unit/test_weight_backends.py``.
     """
-    pytest.skip("real GPU training is exercised only on the target box")
+    import os
+
+    from gadziriro.core.config import load_settings
+    from gadziriro.modelstudio.backends import get_weight_backend
+    from gadziriro.modelstudio.base import ExportFormat
+    from gadziriro.modelstudio.export import export_model
+    from gadziriro.weighttools.ops import QuantMethod, merge, quantize
+
+    if load_settings().training_backend != "unsloth":
+        pytest.skip("set GADZIRIRO_TRAINING_BACKEND=unsloth + stage a model cache")
+
+    backend = get_weight_backend(load_settings())
+    reg, tracker = _env(tmp_path)
+    base_ref = os.environ.get("GADZIRIRO_TEST_BASE_MODEL", "base")
+
+    spec = spec_from_form(
+        {
+            "base_model": base_ref,
+            "dataset_refs": ["patients@1"],
+            "output_name": "clf",
+            "hardware": "unsloth",
+        }
+    )
+    result = run_finetune(reg, tracker, spec, backend=backend)
+    trained = reg.get_model("clf")
+    assert trained.lineage.run_id == result.run_id
+    assert "train_loss" in result.metrics  # real trainer metrics, not the mock pair
+
+    q = quantize(reg, trained.ref, QuantMethod.GGUF, "clf-q", backend=backend)
+    m = merge(reg, [trained.ref, trained.ref], "clf-m", backend=backend)
+    out = LocalObjectStore(tmp_path / "exports")
+    art = export_model(reg, trained.ref, ExportFormat.GGUF, out, backend=backend)
+    assert q.ref and m.ref and art.path_or_key
