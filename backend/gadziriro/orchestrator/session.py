@@ -86,6 +86,10 @@ class OrchestratorSession:
     brain_kind: str
     status: SessionStatus = SessionStatus.PENDING
     dataset_refs: list[str] = field(default_factory=list)
+    # Optional custom scoring suite for the loop (gap G2): when set, the loop
+    # scores candidates against these prompts instead of the built-in suite, so a
+    # brain/operator can define what "better" means for this run.
+    eval_prompts: list[str] = field(default_factory=list)
     messages: list[dict[str, Any]] = field(default_factory=list)
     rounds: list[dict[str, Any]] = field(default_factory=list)
     best_ref: str = ""
@@ -119,6 +123,7 @@ class OrchestratorSession:
             brain_kind=data["brain_kind"],
             status=SessionStatus(data.get("status", "pending")),
             dataset_refs=list(data.get("dataset_refs", [])),
+            eval_prompts=list(data.get("eval_prompts", [])),
             messages=list(data.get("messages", [])),
             rounds=list(data.get("rounds", [])),
             best_ref=data.get("best_ref", ""),
@@ -144,6 +149,7 @@ class ObjectStoreSessionStore:
         autonomy: Autonomy,
         brain_kind: str,
         dataset_refs: Optional[list[str]] = None,
+        eval_prompts: Optional[list[str]] = None,
     ) -> OrchestratorSession:
         session = OrchestratorSession(
             id=f"os-{uuid.uuid4().hex[:12]}",
@@ -154,6 +160,7 @@ class ObjectStoreSessionStore:
             autonomy=autonomy,
             brain_kind=brain_kind,
             dataset_refs=list(dataset_refs or []),
+            eval_prompts=list(eval_prompts or []),
         )
         self.save(session)
         return session
