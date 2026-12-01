@@ -69,6 +69,16 @@ def send_message(
     return orch.message(session_id, body.text).as_dict()
 
 
+@router.post("/sessions/{session_id}/approve")
+def approve_session(
+    session_id: str,
+    orch: Annotated[Any, Depends(get_orchestrator)],
+    _: Annotated[Principal, Depends(_require)],
+) -> dict[str, Any]:
+    """Approve a propose-mode session's pending plan and run it (gap G3)."""
+    return orch.approve(session_id).as_dict()
+
+
 @router.get("/sessions/{session_id}")
 def get_session(
     session_id: str,

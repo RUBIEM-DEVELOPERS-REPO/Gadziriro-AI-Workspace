@@ -56,11 +56,15 @@ def test_full_auto_converges_and_scores_climb(tmp_path: Path) -> None:
     )
     loaded = sessions.get(s.id)
     assert loaded.status is SessionStatus.COMPLETED
-    assert loaded.best_ref.startswith("llama-trained@")
-    assert loaded.best_score is not None
+    # G5: candidate is scoped to this session, not a shared global name.
+    assert loaded.best_ref.startswith(f"llama-{s.id}-trained@")
+    assert loaded.best_score == 1.0
     scores = [r["score"] for r in loaded.rounds if r["score"] is not None]
-    # Monotonic competence model -> non-decreasing round scores.
+    # G1: the climb is observable — several rounds, strictly rising to the target.
+    assert len(scores) >= 4
     assert scores == sorted(scores)
+    assert scores[0] < scores[-1]
+    assert scores[-1] == 1.0
 
 
 def test_target_hit_immediately_completes_in_one_round(tmp_path: Path) -> None:
@@ -99,6 +103,8 @@ def test_max_rounds_guardrail_stops_the_loop(tmp_path: Path) -> None:
     loaded = sessions.get(s.id)
     assert loaded.status is SessionStatus.STOPPED
     assert len(loaded.rounds) == 2
+    # G10: the budget stop is emitted as a verdict clients can read.
+    assert loaded.rounds[-1]["action"]["kind"] == ActionKind.STOP_BUDGET.value
 
 
 def test_propose_only_records_plan_without_executing(tmp_path: Path) -> None:
@@ -112,3 +118,63 @@ def test_propose_only_records_plan_without_executing(tmp_path: Path) -> None:
     assert loaded.rounds[0]["results"] == []
     # No candidate model was trained.
     assert reg.list_model_versions("llama-trained") == []
+
+
+def test_mid_target_converges_over_multiple_rounds(tmp_path: Path) -> None:
+    # G1: a mid target is reached only after the score climbs across rounds.
+    orch, _reg, sessions = _build(tmp_path)
+    s = orch.start(goal="g", base_model="llama@1", target_value=0.75)
+    loaded = sessions.get(s.id)
+    assert loaded.status is SessionStatus.COMPLETED
+    assert len(loaded.rounds) == 3  # 0.40 -> 0.60 -> 0.80 >= 0.75
+    assert loaded.rounds[-1]["action"]["kind"] == ActionKind.STOP_TARGET_HIT.value
+    assert loaded.best_score >= 0.75
+
+
+def test_sessions_are_isolated_no_version_leak(tmp_path: Path) -> None:
+    # G5: two sessions train independent, session-scoped candidates.
+    orch, _reg, sessions = _build(tmp_path)
+    a = orch.start(goal="g", base_model="llama@1", target_value=1.0)
+    b = orch.start(goal="g", base_model="llama@1", target_value=1.0)
+    la, lb = sessions.get(a.id), sessions.get(b.id)
+    assert la.best_ref != lb.best_ref
+    assert la.best_ref == f"llama-{a.id}-trained@4"
+    assert lb.best_ref == f"llama-{b.id}-trained@4"  # not @8 — no leak
+
+
+def test_propose_then_approve_runs_the_plan(tmp_path: Path) -> None:
+    # G3: a propose-mode session executes once approved.
+    orch, reg, sessions = _build(tmp_path)
+    s = orch.start(
+        goal="g", base_model="llama@1", autonomy=Autonomy.PROPOSE, target_value=1.0
+    )
+    assert sessions.get(s.id).status is SessionStatus.RUNNING
+    approved = orch.approve(s.id)
+    loaded = sessions.get(approved.id)
+    assert loaded.status is SessionStatus.COMPLETED
+    assert loaded.best_ref == f"llama-{s.id}-trained@4"
+    name, _, ver = loaded.best_ref.partition("@")
+    assert reg.get_model(name, int(ver)).ref == loaded.best_ref
+
+
+def test_no_scoreable_candidate_stops_early(tmp_path: Path) -> None:
+    # G9: a plan of only non-producing steps can't burn the whole budget.
+    from gadziriro.orchestrator.brain.base import PlanStep, ToolName, TrainingPlan
+
+    class _InspectOnly(BrainAdapter):
+        kind = BrainKind.MOCK
+
+        def propose_plan(self, goal: str, ctx: BrainContext) -> TrainingPlan:
+            step = PlanStep(ToolName.INSPECT, {"ref": ctx.base_model})
+            return TrainingPlan(steps=(step,), summary="inspect only")
+
+        def critique(self, goal, ctx, last_score):
+            return NextAction(ActionKind.CONTINUE)
+
+    orch, _reg, sessions = _build(tmp_path, brain=_InspectOnly(), max_rounds=8)
+    s = orch.start(goal="g", base_model="llama@1", target_value=1.0)
+    loaded = sessions.get(s.id)
+    assert loaded.status is SessionStatus.STOPPED
+    assert len(loaded.rounds) == 2  # stopped after 2 no-score rounds, not 8
+    assert all(r["score"] is None for r in loaded.rounds)
+    assert loaded.rounds[-1]["action"]["kind"] == ActionKind.STOP_NO_IMPROVEMENT.value

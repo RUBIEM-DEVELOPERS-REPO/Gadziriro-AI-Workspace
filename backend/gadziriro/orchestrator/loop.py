@@ -17,10 +17,18 @@ from __future__ import annotations
 from typing import Optional
 
 from ..audit.base import AuditSink
+from ..core.errors import GadziriroError
 from ..core.objectstore import ObjectStore
 from ..registry.store import ObjectStoreRegistry
 from ..tracking.store import ObjectStoreTracker
-from .brain.base import BrainAdapter, BrainContext, PlanStep, ToolName
+from .brain.base import (
+    ActionKind,
+    BrainAdapter,
+    BrainContext,
+    NextAction,
+    PlanStep,
+    ToolName,
+)
 from .session import (
     Autonomy,
     ObjectStoreSessionStore,
@@ -105,6 +113,22 @@ class Orchestrator:
             self._run(session, notes=text)
         return session
 
+    def approve(self, session_id: str) -> OrchestratorSession:
+        """Approve a PROPOSE session's pending plan and run it (gap G3).
+
+        A propose-mode session parks at ``await_approval`` with status RUNNING;
+        without this it could never execute. Approving runs the loop to completion.
+        """
+        session = self.sessions.get(session_id)
+        if session.autonomy is not Autonomy.PROPOSE:
+            raise GadziriroError("approve is only valid for a propose-mode session")
+        if session.status is not SessionStatus.RUNNING:
+            raise GadziriroError("session is not awaiting approval")
+        session.add_message("user", "approved")
+        self.sessions.save(session)
+        self._run(session)
+        return session
+
     # -- internals --------------------------------------------------------
     def _propose_only(self, session: OrchestratorSession) -> None:
         ctx = self._context(session, notes="")
@@ -124,8 +148,14 @@ class Orchestrator:
         )
         self.sessions.save(session)
 
+    #: Stop after this many consecutive rounds that produce no scoreable
+    #: candidate, so a plan of only non-producing steps can't burn the whole
+    #: budget silently (gap G9).
+    _NO_SCORE_LIMIT = 2
+
     def _run(self, session: OrchestratorSession, notes: str = "") -> None:
-        while len(session.rounds) < self.max_rounds:
+        no_score_streak = 0
+        while True:
             ctx = self._context(session, notes=notes)
             plan = self.brain.propose_plan(session.goal, ctx)
             results = [self.executor.run(step) for step in plan.steps]
@@ -140,6 +170,29 @@ class Orchestrator:
             if improved:
                 session.best_score = score
                 session.best_ref = candidate  # type: ignore[assignment]
+
+            # G9: no scoreable candidate this round -> count; stop the run if it
+            # keeps happening instead of spinning to the budget doing nothing.
+            if score is None:
+                no_score_streak += 1
+                if no_score_streak >= self._NO_SCORE_LIMIT and action.should_continue:
+                    action = NextAction(
+                        ActionKind.STOP_NO_IMPROVEMENT,
+                        reason=(
+                            f"no scoreable candidate for {no_score_streak} "
+                            "consecutive rounds"
+                        ),
+                    )
+            else:
+                no_score_streak = 0
+
+            # G10: emit STOP_BUDGET on the final allowed round instead of silently
+            # falling out of the loop with no verdict clients can read.
+            if action.should_continue and len(session.rounds) + 1 >= self.max_rounds:
+                action = NextAction(
+                    ActionKind.STOP_BUDGET,
+                    reason=f"stopped at the {self.max_rounds}-round budget",
+                )
 
             session.add_round(
                 RoundRecord(
@@ -161,18 +214,13 @@ class Orchestrator:
             notes = ""  # steering applies only to the first round after a message
 
             if not action.should_continue:
-                session.status = SessionStatus.COMPLETED
+                session.status = (
+                    SessionStatus.COMPLETED
+                    if action.kind is ActionKind.STOP_TARGET_HIT
+                    else SessionStatus.STOPPED
+                )
                 self.sessions.save(session)
                 return
-
-        # Ran out of rounds without the critic stopping -> guardrail stop.
-        session.status = SessionStatus.STOPPED
-        session.add_message(
-            "agent",
-            f"Stopped at the {self.max_rounds}-round budget; "
-            f"best {session.best_ref or 'none'} score {session.best_score}.",
-        )
-        self.sessions.save(session)
 
     def _context(self, session: OrchestratorSession, *, notes: str) -> BrainContext:
         return BrainContext(
@@ -185,6 +233,7 @@ class Orchestrator:
             round_index=len(session.rounds),
             history=tuple(session.rounds),
             notes=notes,
+            session_id=session.id,
         )
 
     @staticmethod

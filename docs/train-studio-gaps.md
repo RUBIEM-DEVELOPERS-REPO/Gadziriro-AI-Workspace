@@ -1,5 +1,22 @@
 # Train Studio — Simulation & Gap Audit
 
+> **Update 2026-12-01 — five gaps closed** (branch `feat/close-gaps`), each verified by a
+> loop simulation in `backend/tests/unit/test_orchestrator_loop.py` + the gateway test:
+> - **G1 (P0) CLOSED** — the default eval suite is now spread across difficulty bands, so the
+>   full-auto score climbs `0.40 → 0.60 → 0.80 → 1.00` across versions; a mid target converges
+>   over several rounds instead of hitting at round 0. (`tools.py DEFAULT_PROMPTS`.)
+> - **G3 (P1) CLOSED** — added `POST /sessions/{id}/approve` + `Orchestrator.approve`; a
+>   propose-mode session now executes its plan on approval instead of parking forever.
+> - **G5 (P1) CLOSED** — candidate models are named per session (`<base>-<session>-trained`),
+>   so versions no longer leak across sessions. (`BrainContext.session_id`, `mock.candidate_name`.)
+> - **G9 (P2) CLOSED** — the loop stops after 2 consecutive no-scoreable-candidate rounds
+>   instead of burning the whole budget silently.
+> - **G10 (P3) CLOSED** — budget exhaustion is now emitted as a `stop_budget` round verdict.
+>
+> Still open: **G2** (suite un-injectable into loop scoring), **G4** (async steering),
+> **G6** (`auto_rollback` == `full_auto`), **G7/G8** (version-number competence / dual metrics).
+> The unsloth backend (PR #11) addresses G1's deeper root (real training) on a GPU host.
+
 **Date:** 2026-12-01 · **Build:** `main` (orchestrator merged via PR #7) · **Brain:** mock
 **Method:** live HTTP battery against the running backend (`127.0.0.1:8080`,
 `/api/orchestrator`) as `scientist`, plus static trace of `backend/gadziriro/orchestrator`.
