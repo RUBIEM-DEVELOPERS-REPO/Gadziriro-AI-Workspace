@@ -86,6 +86,10 @@ class BrainContext:
     round_index: int = 0
     history: tuple[dict[str, Any], ...] = ()
     notes: str = ""
+    # Identifies the owning session so candidates are named per-session (gap G5:
+    # otherwise every session trains the same output name and the version leaks
+    # across sessions). Empty keeps the legacy un-scoped name.
+    session_id: str = ""
 
 
 class ActionKind(str, Enum):

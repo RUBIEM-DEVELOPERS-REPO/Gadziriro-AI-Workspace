@@ -24,15 +24,19 @@ from .base import (
 )
 
 
-def candidate_name(base_model: str) -> str:
-    """Stable output name for the trained candidate (so versions accrue)."""
+def candidate_name(base_model: str, session_id: str = "") -> str:
+    """Output name for the trained candidate.
+
+    Scoped by ``session_id`` when given, so each session accrues its own versions
+    instead of sharing one global name (gap G5). Empty keeps the legacy name.
+    """
     base = base_model.partition("@")[0]
-    return f"{base}-trained"
+    return f"{base}-{session_id}-trained" if session_id else f"{base}-trained"
 
 
 def heuristic_plan(goal: str, ctx: BrainContext) -> TrainingPlan:
     """One deterministic round: fine-tune the base into the next candidate version."""
-    out = candidate_name(ctx.base_model)
+    out = candidate_name(ctx.base_model, ctx.session_id)
     step = PlanStep(
         tool=ToolName.FINETUNE,
         args={

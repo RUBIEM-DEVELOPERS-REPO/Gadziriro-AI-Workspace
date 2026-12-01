@@ -29,15 +29,28 @@ from ..weighttools.edit import FactEdit, apply_edits
 from ..weighttools.ops import QuantMethod, inspect, merge, prune, quantize
 from .brain.base import PlanStep, ToolName
 
-# A tiny, deterministic default eval suite. Mock competence is monotonic in model
-# version, so a freshly trained/edited (higher) version scores at least as well —
-# this is what lets the full-auto loop converge against a target in mock mode.
+# A deterministic default eval suite deliberately spread across difficulty bands
+# so a freshly trained (higher-version) model answers strictly more of it —
+# making the full-auto score CLIMB round over round (v1 0.40 -> v2 0.60 ->
+# v3 0.80 -> v4 1.00 under the mock harness), instead of saturating at 1.0 from
+# version 1. This is what makes multi-round convergence observable (gap G1).
+# Difficulties (harness `_difficulty`) vs the per-version mistake-rate thresholds
+# (v1=35, v2=25, v3=15, v4+=5) are noted per prompt; keep the spread if editing.
 DEFAULT_PROMPTS: tuple[str, ...] = (
-    "capital of France",
-    "2 + 2",
-    "opposite of hot",
-    "color of the sky",
-    "first month of the year",
+    # always correct (difficulty >= 35)
+    "capital of France",  # 74
+    "2 + 2",  # 98
+    "color of grass",  # 45
+    "capital of Japan",  # 38
+    # correct from v2 (25 <= difficulty < 35)
+    "author of Hamlet",  # 33
+    "closest planet to the sun",  # 25
+    # correct from v3 (15 <= difficulty < 25)
+    "opposite of up",  # 20
+    "sum of angles in a triangle",  # 15
+    # correct from v4 (5 <= difficulty < 15)
+    "half of 50",  # 10
+    "chemical symbol for oxygen",  # 7
 )
 
 

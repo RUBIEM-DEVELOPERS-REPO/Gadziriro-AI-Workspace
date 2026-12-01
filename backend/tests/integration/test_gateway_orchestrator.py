@@ -65,9 +65,10 @@ def test_full_auto_session_runs_and_persists(client: TestClient) -> None:
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] in {"completed", "stopped"}
-    assert body["best_ref"].startswith("llama-trained@")
-    assert len(body["rounds"]) >= 1
     sid = body["id"]
+    # G5: candidate is scoped to the session; G1: the score climbs over rounds.
+    assert body["best_ref"] == f"llama-{sid}-trained@4"
+    assert len(body["rounds"]) >= 4
 
     got = client.get(f"/api/orchestrator/sessions/{sid}")
     assert got.status_code == 200
