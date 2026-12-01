@@ -23,3 +23,9 @@ frontend/dist/
 *.log
 .run/
 backend/.run/
+
+# impeccable design skill (dev tooling, not product code)
+.github/agents/
+.github/hooks/
+.github/skills/
+.impeccable/
