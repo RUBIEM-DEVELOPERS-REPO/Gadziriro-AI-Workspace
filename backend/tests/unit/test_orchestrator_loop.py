@@ -198,6 +198,33 @@ def test_custom_eval_suite_drives_scoring(tmp_path: Path) -> None:
     assert loaded.rounds[0]["action"]["kind"] == ActionKind.STOP_TARGET_HIT.value
 
 
+def test_steering_message_resumes_a_finished_session(tmp_path: Path) -> None:
+    # G4: a steer on a finished full-auto session re-opens it and runs more rounds,
+    # instead of being appended to a dead transcript.
+    orch, _reg, sessions = _build(tmp_path)
+    s = orch.start(goal="g", base_model="llama@1", target_value=1.0)
+    before = len(sessions.get(s.id).rounds)
+    assert sessions.get(s.id).status is SessionStatus.COMPLETED
+
+    orch.message(s.id, "try a different approach")
+    loaded = sessions.get(s.id)
+    assert len(loaded.rounds) > before  # it actually ran more rounds
+    assert loaded.status in (SessionStatus.COMPLETED, SessionStatus.STOPPED)
+    assert any(m["text"] == "try a different approach" for m in loaded.messages)
+
+
+def test_steering_does_not_resume_propose_session(tmp_path: Path) -> None:
+    # Propose mode uses approve(), not message(); a message must not run it.
+    orch, reg, sessions = _build(tmp_path)
+    s = orch.start(
+        goal="g", base_model="llama@1", autonomy=Autonomy.PROPOSE, target_value=1.0
+    )
+    orch.message(s.id, "please run")
+    loaded = sessions.get(s.id)
+    assert loaded.status is SessionStatus.RUNNING
+    assert len(loaded.rounds) == 1  # still only the await_approval round
+
+
 def test_unreachable_target_runs_until_plateau(tmp_path: Path) -> None:
     # G11: an unreachable target no longer dead-stops at round 1 — it climbs the
     # suite then stops on no-improvement at the plateau (a usable multi-round run).

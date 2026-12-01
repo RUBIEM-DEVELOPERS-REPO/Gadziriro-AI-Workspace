@@ -20,8 +20,18 @@
 > - **G11 (P3) CLOSED** — an unreachable target no longer dead-stops at round 1; with
 >   the G1 climbing suite it runs until the score plateaus (a usable multi-round run).
 >
-> Still open: **G4** (async mid-run steering — needs a background task; architectural),
-> **G7/G8** (version-number competence / dual metrics — mock-fidelity polish).
+> **Third batch (branch `feat/close-gaps-3`):**
+> - **G4 (P1) CLOSED (practical)** — a steer message now re-opens a finished
+>   (non-propose) session and runs more rounds with the note, instead of being
+>   appended to a dead transcript (`Orchestrator.message`). True *mid-run* interrupt
+>   (pausing an in-flight round) still needs an async loop and is tracked separately.
+> - **G8 (P2) CLOSED** — the finetune tool reports ONE authoritative score (the harness
+>   eval of the produced model, the metric the loop adopts on); the training-side
+>   estimate stays in `data` but is no longer a second, conflicting `score`.
+>
+> Still open: **G7** (op "quality" tracks the output version number, not op params —
+> a mock-fidelity limitation of the version-only competence model; a real degradation
+> needs the unsloth backend, like G6). **G4 async** mid-run interrupt (architectural).
 > **G6** (`auto_rollback` vs `full_auto`): intentionally **not** closed under mock —
 > the mock's competence is monotonic in version, so a candidate can never regress,
 > which is the only case where the two modes could differ. A meaningful rollback
