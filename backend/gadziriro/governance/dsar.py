@@ -14,11 +14,15 @@ Phase 2 (FR-45).
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ..audit.base import AuditEvent, AuditSink
-from ..registry.base import ModelVersion
-from ..registry.store import ObjectStoreRegistry
+
+if TYPE_CHECKING:  # annotation-only — importing these at runtime creates a
+    # registry.base <-> governance import cycle (registry.base imports
+    # governance.labels, whose package __init__ eagerly loads this module).
+    from ..registry.base import ModelVersion
+    from ..registry.store import ObjectStoreRegistry
 
 __all__ = ["find_subject_models", "erase_subject"]
 
