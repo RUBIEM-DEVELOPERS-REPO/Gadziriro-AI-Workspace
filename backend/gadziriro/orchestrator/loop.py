@@ -186,6 +186,26 @@ class Orchestrator:
                 session.best_score = score
                 session.best_ref = candidate  # type: ignore[assignment]
 
+            # G6: auto-rollback mode reverts on a regression, where full-auto
+            # merely leaves the pin where it was. Nothing is mutated (the registry
+            # is append-only, so the prior best is still intact) — the revert is
+            # an explicit ROLLBACK verdict a client can read, and the run stops.
+            # This is observable now that a destructive op can actually regress
+            # (gap G7); under the monotonic fine-tune climb it never fires.
+            if (
+                session.autonomy is Autonomy.AUTO_ROLLBACK
+                and score is not None
+                and session.best_score is not None
+                and score < session.best_score
+            ):
+                action = NextAction(
+                    ActionKind.ROLLBACK,
+                    reason=(
+                        f"regression {score:.4f} < best {session.best_score:.4f}; "
+                        f"rolled back to {session.best_ref}"
+                    ),
+                )
+
             # G9: no scoreable candidate this round -> count; stop the run if it
             # keeps happening instead of spinning to the budget doing nothing.
             if score is None:

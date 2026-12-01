@@ -102,16 +102,56 @@ def _difficulty(prompt: str) -> int:
     return int(_digest("difficulty", prompt)[:8], 16) % 100
 
 
-def _makes_mistake(model_ref: str, prompt: str) -> bool:
+#: Extra mistake-rate points a low-bit quantize adds (gap G7). Unknown methods
+#: get a conservative middle penalty.
+_QUANT_PENALTY = {
+    "int8": 4,
+    "fp8": 4,
+    "gguf": 6,
+    "gptq": 10,
+    "awq": 10,
+    "int4": 15,
+    "nf4": 16,
+    "int3": 22,
+    "int2": 30,
+}
+
+
+def _op_penalty(params: dict) -> int:
+    """Extra mistake-rate points a *destructive* op adds (gap G7).
+
+    A model's harness competence came only from its version number, so an
+    aggressive prune or a low-bit quantize "scored" as well as its source purely
+    because it got a higher version. This derives a quality cost from the op's
+    own lineage params so a destructive op can plausibly *lose* accuracy:
+
+    - ``prune``: up to +60 points, scaled by ``sparsity`` (0.9 sparsity ≈ brutal).
+    - ``quantize``: a per-method cost (fewer bits -> more loss).
+    - everything else (``finetune`` has no ``op`` key, ``merge``, ``edit``, a
+      base model): no penalty, so the fine-tune climb (G1) is untouched.
+    """
+    op = params.get("op")
+    if op == "prune":
+        try:
+            sparsity = max(0.0, min(1.0, float(params.get("sparsity", 0.0))))
+        except (TypeError, ValueError):
+            return 0
+        return int(sparsity * 60)
+    if op == "quantize":
+        return _QUANT_PENALTY.get(str(params.get("method", "")).lower(), 12)
+    return 0
+
+
+def _makes_mistake(model_ref: str, prompt: str, penalty: int = 0) -> bool:
     """Return True if this version answers ``prompt`` incorrectly (deterministic).
 
-    A version gets a prompt wrong only when the prompt's difficulty is below the
-    version's mistake-rate threshold. Because a newer version has a *lower*
-    threshold, the set of prompts it answers correctly always contains the set a
-    older version answers correctly — so a newer version never scores below an
-    older one on the same suite (a clean, monotonic competence model).
+    A version gets a prompt wrong when the prompt's difficulty is below the
+    version's mistake-rate threshold (raised by ``penalty`` for a destructive
+    op, gap G7). Without a penalty a newer version's correct set always contains
+    an older version's, so the fine-tune climb stays monotonic (G1); a penalty
+    lifts the threshold so a prune/quantize can drop below its source.
     """
-    return _difficulty(prompt) < _mistake_rate(model_ref)
+    return _difficulty(prompt) < _mistake_rate(model_ref) + penalty
 
 
 def default_answer_fn(model_ref: str, prompt: str) -> str:
@@ -125,6 +165,17 @@ def default_answer_fn(model_ref: str, prompt: str) -> str:
     if _makes_mistake(model_ref, prompt):
         return f"wrong-{_digest(model_ref, prompt)[:10]}"
     return reference_answer(prompt)
+
+
+def _penalised_answer_fn(penalty: int) -> AnswerFn:
+    """A default answerer with an op-quality ``penalty`` folded in (gap G7)."""
+
+    def _answer(model_ref: str, prompt: str) -> str:
+        if _makes_mistake(model_ref, prompt, penalty):
+            return f"wrong-{_digest(model_ref, prompt)[:10]}"
+        return reference_answer(prompt)
+
+    return _answer
 
 
 # --------------------------------------------------------------------------- #
@@ -150,8 +201,15 @@ def evaluate(
     scored by weighted normalised match, and aggregated to a ``0..1`` score.
     A few ``(prompt, answer)`` samples and full per-item detail are captured.
     """
-    _resolve_model(registry, model_ref)  # existence check (FR-11 precondition)
-    answerer = answer_fn or default_answer_fn
+    mv = _resolve_model(registry, model_ref)  # existence check (FR-11 precondition)
+    if answer_fn is not None:
+        answerer = answer_fn
+    else:
+        # G7: a destructive op (prune/low-bit quantize) costs real accuracy,
+        # derived from this version's own lineage params — not a free ride on
+        # its version number.
+        penalty = _op_penalty(mv.lineage.params)
+        answerer = _penalised_answer_fn(penalty) if penalty else default_answer_fn
 
     per_item: list[dict[str, object]] = []
     samples: list[dict[str, str]] = []

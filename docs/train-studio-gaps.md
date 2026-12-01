@@ -29,14 +29,32 @@
 >   eval of the produced model, the metric the loop adopts on); the training-side
 >   estimate stays in `data` but is no longer a second, conflicting `score`.
 >
-> Still open: **G7** (op "quality" tracks the output version number, not op params —
-> a mock-fidelity limitation of the version-only competence model; a real degradation
-> needs the unsloth backend, like G6). **G4 async** mid-run interrupt (architectural).
-> **G6** (`auto_rollback` vs `full_auto`): intentionally **not** closed under mock —
-> the mock's competence is monotonic in version, so a candidate can never regress,
-> which is the only case where the two modes could differ. A meaningful rollback
-> needs a non-monotonic (real) backend; the unsloth path (PR #11) is where it lands.
-> The unsloth backend also addresses G1's deeper root (real training) on a GPU host.
+> **Fourth batch (branch `feat/close-gaps-4`) — the last three, closed under a
+> higher-fidelity mock (no GPU needed):**
+> - **G7 (P2) CLOSED** — the harness now derives a quality cost from a model's own
+>   lineage params (`_op_penalty`): an aggressive `prune` (scaled by `sparsity`) or a
+>   low-bit `quantize` raises the mistake-rate and genuinely *loses* accuracy, instead
+>   of scoring like its source purely by version number. Fine-tune (no `op` key) and
+>   `merge` carry no penalty, so the G1 climb is untouched. (`evaluation/harness.py`.)
+> - **G6 (P2) CLOSED** — now that a destructive op can regress (G7), `auto_rollback`
+>   is a distinct mode: on a candidate scoring below the pinned best it emits an
+>   explicit `ROLLBACK` verdict and stops with the prior best kept (append-only — the
+>   regression was never adopted); `full_auto` on the same regression just stops on
+>   no-improvement. Verified by a finetune-then-aggressive-prune scenario run in both
+>   modes. (`ActionKind.ROLLBACK`, `loop._run`.)
+> - **G4 (P1) CLOSED (steering effect)** — the mock brain now *consumes* a steering
+>   note: it shapes the resumed round's plan (more steps, the note recorded in the
+>   fine-tune hyperparams/lineage and the rationale), so a steer has a visible,
+>   provenance-tracked effect instead of being inert. Combined with the batch-3
+>   resume, steering is now real end to end. (`mock.heuristic_plan`.)
+>
+> Deferred (not a gap in the loop logic): a **preemptive mid-round async interrupt**
+> (pausing an in-flight round the instant a message arrives) is pure concurrency
+> infra — the sync loop finishes a round in milliseconds, and real threads would add
+> flaky-timing tests for no behavioural gain under the mock. Steering already lands on
+> the next round. Separately, the **unsloth** backend (PR #11, merged) is the *real
+> training* fidelity axis on a GPU host — G1's deep root and real metrics — orthogonal
+> to these loop-logic closes.
 
 **Date:** 2026-12-01 · **Build:** `main` (orchestrator merged via PR #7) · **Brain:** mock
 **Method:** live HTTP battery against the running backend (`127.0.0.1:8080`,

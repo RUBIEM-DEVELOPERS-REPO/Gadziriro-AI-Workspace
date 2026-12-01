@@ -99,6 +99,7 @@ class ActionKind(str, Enum):
     STOP_TARGET_HIT = "stop_target_hit"
     STOP_NO_IMPROVEMENT = "stop_no_improvement"
     STOP_BUDGET = "stop_budget"
+    ROLLBACK = "rollback"  # auto-rollback mode reverted a regression (gap G6)
 
 
 @dataclass(frozen=True)

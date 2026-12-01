@@ -14,7 +14,11 @@ from gadziriro.orchestrator.brain.base import (
     BrainKind,
     NextAction,
 )
-from gadziriro.orchestrator.brain.mock import MockBrain, heuristic_plan
+from gadziriro.orchestrator.brain.mock import (
+    MockBrain,
+    heuristic_action,
+    heuristic_plan,
+)
 from gadziriro.orchestrator.loop import Orchestrator
 from gadziriro.orchestrator.session import (
     Autonomy,
@@ -223,6 +227,78 @@ def test_steering_does_not_resume_propose_session(tmp_path: Path) -> None:
     loaded = sessions.get(s.id)
     assert loaded.status is SessionStatus.RUNNING
     assert len(loaded.rounds) == 1  # still only the await_approval round
+
+
+class _FinetuneThenPrune(BrainAdapter):
+    """Round 0 fine-tunes (a good candidate); later rounds prune it aggressively
+    (a real regression, now that G7 makes a destructive op lose accuracy)."""
+
+    kind = BrainKind.MOCK
+
+    def propose_plan(self, goal: str, ctx: BrainContext):
+        from gadziriro.orchestrator.brain.base import PlanStep, ToolName, TrainingPlan
+
+        if ctx.round_index == 0:
+            return heuristic_plan(goal, ctx)
+        step = PlanStep(
+            ToolName.PRUNE,
+            {
+                "ref": ctx.current_ref,
+                "sparsity": 0.9,
+                "out_name": f"pruned-{ctx.round_index}",
+            },
+        )
+        return TrainingPlan(steps=(step,), summary="aggressive prune")
+
+    def critique(self, goal, ctx, last_score):
+        return heuristic_action(goal, ctx, last_score)
+
+
+def test_auto_rollback_reverts_on_regression(tmp_path: Path) -> None:
+    # G6: in auto-rollback mode a regression is explicitly rolled back — the run
+    # stops with a ROLLBACK verdict and the prior best stays pinned (append-only,
+    # so nothing was mutated). Observable only because G7 lets a prune regress.
+    orch, _reg, sessions = _build(tmp_path, brain=_FinetuneThenPrune())
+    s = orch.start(
+        goal="g",
+        base_model="llama@1",
+        target_value=1.0,
+        autonomy=Autonomy.AUTO_ROLLBACK,
+    )
+    loaded = sessions.get(s.id)
+    assert loaded.status is SessionStatus.STOPPED
+    assert loaded.rounds[-1]["action"]["kind"] == ActionKind.ROLLBACK.value
+    assert loaded.best_ref == f"llama-{s.id}-trained@1"  # round-0 fine-tune kept
+    assert loaded.best_score == 0.4  # the regressing prune was NOT adopted
+
+
+def test_full_auto_does_not_roll_back_a_regression(tmp_path: Path) -> None:
+    # G6 contrast: full-auto on the SAME regression never emits ROLLBACK — it
+    # just stops on no-improvement with the pin left where it was.
+    orch, _reg, sessions = _build(tmp_path, brain=_FinetuneThenPrune())
+    s = orch.start(goal="g", base_model="llama@1", target_value=1.0)  # FULL_AUTO
+    loaded = sessions.get(s.id)
+    assert loaded.rounds[-1]["action"]["kind"] == ActionKind.STOP_NO_IMPROVEMENT.value
+    assert all(r["action"]["kind"] != ActionKind.ROLLBACK.value for r in loaded.rounds)
+    assert loaded.best_ref == f"llama-{s.id}-trained@1"
+
+
+def test_steering_note_shapes_the_resumed_plan(tmp_path: Path) -> None:
+    # G4: a steer is consumed, not ignored — the resumed round's plan is marked
+    # steered and carries the note into the fine-tune hyperparams (provenance).
+    orch, _reg, sessions = _build(tmp_path)
+    s = orch.start(goal="g", base_model="llama@1", target_value=1.0)
+    before = len(sessions.get(s.id).rounds)
+
+    orch.message(s.id, "focus on math prompts")
+    loaded = sessions.get(s.id)
+    resumed = loaded.rounds[before:]
+    steered = [r for r in resumed if "steered" in r["plan"]["summary"]]
+    assert steered
+    first = steered[0]
+    ft = first["plan"]["steps"][0]
+    assert "focus on math prompts" in ft["rationale"]
+    assert ft["args"]["hyperparams"]["steer_note"] == "focus on math prompts"
 
 
 def test_unreachable_target_runs_until_plateau(tmp_path: Path) -> None:
