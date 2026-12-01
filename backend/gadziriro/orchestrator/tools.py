@@ -121,14 +121,22 @@ class ToolExecutor:
     def _finetune(self, args: dict[str, Any]) -> ToolResult:
         spec = spec_from_form(args)
         res = run_finetune(self.registry, self.tracker, spec)
-        score = res.metrics.get("eval_accuracy")
+        # G8: report ONE authoritative score — the harness eval of the produced
+        # model, the same metric the loop scores and adopts on. The training-side
+        # estimate (metrics.eval_accuracy) stays in `data` for context, but is no
+        # longer surfaced as a second, unrelated `score`.
+        harness = evaluate(self.registry, res.model_ref, default_suite())
         return ToolResult(
             "finetune",
             True,
             f"trained {res.model_ref} via {res.method.value}",
-            data={"metrics": dict(res.metrics), "run_id": res.run_id},
+            data={
+                "metrics": dict(res.metrics),
+                "run_id": res.run_id,
+                "eval_score": harness.score,
+            },
             model_ref=res.model_ref,
-            score=float(score) if score is not None else None,
+            score=harness.score,
         )
 
     def _merge(self, args: dict[str, Any]) -> ToolResult:

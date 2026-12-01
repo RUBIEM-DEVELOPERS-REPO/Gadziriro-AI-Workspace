@@ -105,13 +105,26 @@ class Orchestrator:
         return session
 
     def message(self, session_id: str, text: str) -> OrchestratorSession:
-        """Add a steering message and, if not finished, continue the loop."""
+        """Add a steering message and run more rounds with it (gap G4).
+
+        A full-auto run finishes synchronously, so by the time an operator can post
+        a steer the session is already COMPLETED/STOPPED. Rather than append the
+        text to a dead transcript, re-open a finished (non-propose) session and run
+        further rounds with the note as guidance. A propose-mode session uses
+        :meth:`approve` instead.
+        """
         session = self.sessions.get(session_id)
         session.add_message("user", text)
         self.sessions.save(session)
-        if session.status is SessionStatus.RUNNING and session.autonomy is not (
-            Autonomy.PROPOSE
+        if session.autonomy is Autonomy.PROPOSE:
+            return session
+        if session.status in (
+            SessionStatus.RUNNING,
+            SessionStatus.COMPLETED,
+            SessionStatus.STOPPED,
         ):
+            session.status = SessionStatus.RUNNING
+            self.sessions.save(session)
             self._run(session, notes=text)
         return session
 

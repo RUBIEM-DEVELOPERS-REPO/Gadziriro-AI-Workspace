@@ -49,10 +49,30 @@ def test_finetune_tool_produces_model_and_score(tmp_path: Path) -> None:
     assert res.ok
     assert res.model_ref.startswith("tuned@")
     assert res.score is not None
+    assert 0.0 <= res.score <= 1.0  # G8: the harness score (0..1), not a stray metric
     # Audited as an orchestrator action.
     assert any(
         e["action"] == "orchestrator.finetune" for e in _audit_records(audit_path)
     )
+
+
+def test_finetune_score_matches_a_separate_evaluate(tmp_path: Path) -> None:
+    # G8: one authoritative score — the finetune tool's score equals a direct
+    # EVALUATE of the produced model (no second, unrelated accuracy number).
+    ex, _reg, _ = _executor(tmp_path)
+    ft = ex.run(
+        PlanStep(
+            ToolName.FINETUNE,
+            {
+                "base_model": "base@1",
+                "dataset_refs": ["ds@1"],
+                "output_name": "tuned",
+                "method": "lora",
+            },
+        )
+    )
+    ev = ex.run(PlanStep(ToolName.EVALUATE, {"ref": ft.model_ref}))
+    assert ft.score == ev.score
 
 
 def test_edit_tool_round_trips(tmp_path: Path) -> None:
