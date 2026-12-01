@@ -35,8 +35,27 @@ def candidate_name(base_model: str, session_id: str = "") -> str:
 
 
 def heuristic_plan(goal: str, ctx: BrainContext) -> TrainingPlan:
-    """One deterministic round: fine-tune the base into the next candidate version."""
+    """One deterministic round: fine-tune the base into the next candidate version.
+
+    A steering note (``ctx.notes``) is **consumed, not ignored** (gap G4): it
+    shapes this round's plan — more training steps plus the note recorded in the
+    hyperparams/lineage and surfaced in the plan summary — so an operator's steer
+    has a visible, provenance-tracked effect instead of landing on a dead
+    transcript.
+    """
     out = candidate_name(ctx.base_model, ctx.session_id)
+    note = (ctx.notes or "").strip()
+    hyperparams: dict = {
+        "round": ctx.round_index,
+        "steps": 100 * (ctx.round_index + 1),
+    }
+    rationale = f"fine-tune round {ctx.round_index} toward {ctx.target_metric}"
+    summary = f"round {ctx.round_index}: LoRA fine-tune -> {out}"
+    if note:
+        hyperparams["steps"] *= 2
+        hyperparams["steer_note"] = note
+        rationale = f"steered ({note}): {rationale}"
+        summary = f"round {ctx.round_index}: steered LoRA fine-tune -> {out}"
     step = PlanStep(
         tool=ToolName.FINETUNE,
         args={
@@ -44,16 +63,11 @@ def heuristic_plan(goal: str, ctx: BrainContext) -> TrainingPlan:
             "dataset_refs": list(ctx.dataset_refs),
             "output_name": out,
             "method": "lora",
-            "hyperparams": {
-                "round": ctx.round_index,
-                "steps": 100 * (ctx.round_index + 1),
-            },
+            "hyperparams": hyperparams,
         },
-        rationale=f"fine-tune round {ctx.round_index} toward {ctx.target_metric}",
+        rationale=rationale,
     )
-    return TrainingPlan(
-        steps=(step,), summary=f"round {ctx.round_index}: LoRA fine-tune -> {out}"
-    )
+    return TrainingPlan(steps=(step,), summary=summary)
 
 
 def heuristic_action(

@@ -104,6 +104,76 @@ def test_answer_fn_injection_overrides_answers(tmp_path: Path) -> None:
     assert all(d["answer"] == "FIXED" for d in result.per_item)
 
 
+# A wide suite so the penalty band (difficulties between the plain and penalised
+# mistake-rate thresholds) is reliably populated — the G7 penalty is deterministic
+# but only visible on prompts that fall into that band.
+_WIDE = [
+    EvalItem(prompt=f"wide-{i}", expected=reference_answer(f"wide-{i}"))
+    for i in range(40)
+]
+
+
+def test_prune_lineage_loses_accuracy(tmp_path: Path) -> None:
+    # G7: a destructive op costs real accuracy, derived from its own lineage
+    # params — not a free ride on the version number. Both are version 1 (same
+    # base competence); only the prune's params differ.
+    reg = _registry(tmp_path)
+    reg.add_model("plain", b"w", lineage=LineageRecord(dataset_refs=()))
+    reg.add_model(
+        "pruned",
+        b"w",
+        lineage=LineageRecord(
+            dataset_refs=(),
+            params={"op": "prune", "sparsity": 0.9, "source": "plain@1"},
+        ),
+    )
+    plain = evaluate(reg, "plain@1", _WIDE).score
+    pruned = evaluate(reg, "pruned@1", _WIDE).score
+    assert pruned < plain
+
+
+def test_quantize_penalty_scales_with_bits(tmp_path: Path) -> None:
+    # G7: fewer bits -> more accuracy lost. int2 must score below int8.
+    reg = _registry(tmp_path)
+    reg.add_model(
+        "q8",
+        b"w",
+        lineage=LineageRecord(
+            dataset_refs=(), params={"op": "quantize", "method": "int8"}
+        ),
+    )
+    reg.add_model(
+        "q2",
+        b"w",
+        lineage=LineageRecord(
+            dataset_refs=(), params={"op": "quantize", "method": "int2"}
+        ),
+    )
+    s8 = evaluate(reg, "q8@1", _WIDE).score
+    s2 = evaluate(reg, "q2@1", _WIDE).score
+    assert s2 < s8
+
+
+def test_finetune_and_merge_carry_no_op_penalty(tmp_path: Path) -> None:
+    # G7 must NOT touch the fine-tune climb (G1): a lineage with no destructive
+    # 'op' scores identically to the unpenalised default answerer.
+    reg = _registry(tmp_path)
+    reg.add_model(
+        "ft", b"w", lineage=LineageRecord(dataset_refs=(), params={"steps": 100})
+    )
+    reg.add_model(
+        "mg",
+        b"w",
+        lineage=LineageRecord(
+            dataset_refs=(), params={"op": "merge", "sources": ["a@1", "b@1"]}
+        ),
+    )
+    for ref in ("ft@1", "mg@1"):
+        auto = evaluate(reg, ref, _WIDE).score
+        plain = evaluate(reg, ref, _WIDE, answer_fn=default_answer_fn).score
+        assert auto == plain
+
+
 def test_compare_runs_both_versions_on_same_suite(tmp_path: Path) -> None:
     reg = _registry(tmp_path)
     _two_versions(reg)
