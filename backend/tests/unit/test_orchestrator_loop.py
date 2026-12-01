@@ -178,3 +178,33 @@ def test_no_scoreable_candidate_stops_early(tmp_path: Path) -> None:
     assert len(loaded.rounds) == 2  # stopped after 2 no-score rounds, not 8
     assert all(r["score"] is None for r in loaded.rounds)
     assert loaded.rounds[-1]["action"]["kind"] == ActionKind.STOP_NO_IMPROVEMENT.value
+
+
+def test_custom_eval_suite_drives_scoring(tmp_path: Path) -> None:
+    # G2: the session's own suite is what the loop scores against. An all-easy
+    # suite scores 1.0 at v1, so target 1.0 is hit at round 0 (vs 4 rounds on the
+    # built-in climbing suite) — proof the custom suite, not the default, decides.
+    orch, _reg, sessions = _build(tmp_path)
+    s = orch.start(
+        goal="g",
+        base_model="llama@1",
+        target_value=1.0,
+        eval_prompts=["capital of France", "2 + 2"],  # both always correct
+    )
+    loaded = sessions.get(s.id)
+    assert loaded.status is SessionStatus.COMPLETED
+    assert len(loaded.rounds) == 1
+    assert loaded.rounds[0]["score"] == 1.0
+    assert loaded.rounds[0]["action"]["kind"] == ActionKind.STOP_TARGET_HIT.value
+
+
+def test_unreachable_target_runs_until_plateau(tmp_path: Path) -> None:
+    # G11: an unreachable target no longer dead-stops at round 1 — it climbs the
+    # suite then stops on no-improvement at the plateau (a usable multi-round run).
+    orch, _reg, sessions = _build(tmp_path)
+    s = orch.start(goal="g", base_model="llama@1", target_value=1.5)
+    loaded = sessions.get(s.id)
+    assert loaded.status is SessionStatus.STOPPED
+    assert len(loaded.rounds) >= 5  # 0.4->0.6->0.8->1.0 then a plateau round
+    assert loaded.rounds[-1]["action"]["kind"] == ActionKind.STOP_NO_IMPROVEMENT.value
+    assert loaded.best_score == 1.0

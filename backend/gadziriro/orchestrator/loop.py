@@ -81,6 +81,7 @@ class Orchestrator:
         autonomy: Autonomy = Autonomy.FULL_AUTO,
         brain_kind: str = "",
         dataset_refs: Optional[list[str]] = None,
+        eval_prompts: Optional[list[str]] = None,
     ) -> OrchestratorSession:
         """Create a session and, for full-auto, run it to completion."""
         session = self.sessions.create(
@@ -91,6 +92,7 @@ class Orchestrator:
             autonomy=autonomy,
             brain_kind=brain_kind or self.brain.kind.value,
             dataset_refs=dataset_refs,
+            eval_prompts=eval_prompts,
         )
         session.add_message("user", goal)
         session.status = SessionStatus.RUNNING
@@ -160,7 +162,7 @@ class Orchestrator:
             plan = self.brain.propose_plan(session.goal, ctx)
             results = [self.executor.run(step) for step in plan.steps]
             candidate = self._candidate_ref(results)
-            score = self._score(candidate) if candidate else None
+            score = self._score(candidate, session.eval_prompts) if candidate else None
 
             action = self.brain.critique(session.goal, ctx, score)
 
@@ -244,6 +246,11 @@ class Orchestrator:
                 return res.model_ref
         return None
 
-    def _score(self, ref: str) -> Optional[float]:
-        res = self.executor.run(PlanStep(ToolName.EVALUATE, {"ref": ref}))
+    def _score(
+        self, ref: str, eval_prompts: Optional[list[str]] = None
+    ) -> Optional[float]:
+        args: dict[str, object] = {"ref": ref}
+        if eval_prompts:  # G2: score against the session's custom suite when set
+            args["prompts"] = list(eval_prompts)
+        res = self.executor.run(PlanStep(ToolName.EVALUATE, args))
         return res.score if res.ok else None

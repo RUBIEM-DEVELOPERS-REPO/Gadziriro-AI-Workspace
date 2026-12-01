@@ -13,9 +13,20 @@
 >   instead of burning the whole budget silently.
 > - **G10 (P3) CLOSED** — budget exhaustion is now emitted as a `stop_budget` round verdict.
 >
-> Still open: **G2** (suite un-injectable into loop scoring), **G4** (async steering),
-> **G6** (`auto_rollback` == `full_auto`), **G7/G8** (version-number competence / dual metrics).
-> The unsloth backend (PR #11) addresses G1's deeper root (real training) on a GPU host.
+> **Second batch (branch `feat/close-gaps-2`):**
+> - **G2 (P0) CLOSED** — the loop now scores against a session-level `eval_prompts`
+>   suite when set, so a brain/operator defines what "better" means for the run
+>   (`session.eval_prompts`, `loop._score`, `POST /sessions` `eval_prompts`).
+> - **G11 (P3) CLOSED** — an unreachable target no longer dead-stops at round 1; with
+>   the G1 climbing suite it runs until the score plateaus (a usable multi-round run).
+>
+> Still open: **G4** (async mid-run steering — needs a background task; architectural),
+> **G7/G8** (version-number competence / dual metrics — mock-fidelity polish).
+> **G6** (`auto_rollback` vs `full_auto`): intentionally **not** closed under mock —
+> the mock's competence is monotonic in version, so a candidate can never regress,
+> which is the only case where the two modes could differ. A meaningful rollback
+> needs a non-monotonic (real) backend; the unsloth path (PR #11) is where it lands.
+> The unsloth backend also addresses G1's deeper root (real training) on a GPU host.
 
 **Date:** 2026-12-01 · **Build:** `main` (orchestrator merged via PR #7) · **Brain:** mock
 **Method:** live HTTP battery against the running backend (`127.0.0.1:8080`,

@@ -32,6 +32,7 @@ class StartSessionIn(BaseModel):
     target_value: float = 0.9
     autonomy: str = Autonomy.FULL_AUTO.value
     dataset_refs: list[str] = Field(default_factory=list)
+    eval_prompts: list[str] = Field(default_factory=list)
 
 
 class MessageIn(BaseModel):
@@ -54,6 +55,7 @@ def start_session(
         target_value=body.target_value,
         autonomy=Autonomy(body.autonomy),
         dataset_refs=body.dataset_refs,
+        eval_prompts=body.eval_prompts,
     )
     return session.as_dict()
 
